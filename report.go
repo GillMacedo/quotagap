@@ -115,6 +115,143 @@ func wrap(s string, indent string, width int) string {
 	return b.String()
 }
 
+// quotaRows is the quota table -json prints, as a header plus one row per
+// resource: hard, used before when status.used is in play, steady, free.
+func quotaRows(qr *QuotaResult) [][]string {
+	rows := [][]string{{"resource", "hard", "steady", "free"}}
+	if len(qr.Base) > 0 {
+		rows[0] = []string{"resource", "hard", "used before", "steady", "free"}
+	}
+	for _, k := range sortedKeys(qr.Quota.Hard) {
+		h := qr.Quota.Hard[k]
+		s := qr.Steady[k]
+		free := h.Sub(s)
+		fs := free.String()
+		if free.Sign() < 0 {
+			fs = "over by " + s.Sub(h).String()
+		}
+		row := []string{k, h.String(), s.String(), fs}
+		if len(qr.Base) > 0 {
+			row = []string{k, h.String(), qr.Base[k].String(), s.String(), fs}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// mdCell escapes a value for a Markdown table cell.
+func mdCell(s string) string {
+	return strings.ReplaceAll(s, "|", "\\|")
+}
+
+// writeMarkdownTable prints rows as a Markdown table.
+func writeMarkdownTable(w io.Writer, rows [][]string) {
+	head := make([]string, len(rows[0]))
+	sep := make([]string, len(rows[0]))
+	for i, c := range rows[0] {
+		head[i] = mdCell(c)
+		sep[i] = "---"
+	}
+	fmt.Fprintf(w, "| %s |\n", strings.Join(head, " | "))
+	fmt.Fprintf(w, "| %s |\n", strings.Join(sep, " | "))
+	for _, r := range rows[1:] {
+		cells := make([]string, len(r))
+		for i, c := range r {
+			cells[i] = mdCell(c)
+		}
+		fmt.Fprintf(w, "| %s |\n", strings.Join(cells, " | "))
+	}
+}
+
+// writeMarkdown prints the findings and the quota table as Markdown, for
+// posting as a pull request comment. It renders the same data -json prints:
+// the findings with their messages and details, and each quota's hard,
+// used-before, steady and free columns.
+func writeMarkdown(w io.Writer, res *Result, opt Options) {
+	fmt.Fprint(w, "## quotagap\n\n")
+	for _, ns := range res.Namespaces {
+		pods, running, transient := 0, 0, 0
+		for _, wl := range ns.Workloads {
+			if wl.Transient == "" {
+				pods += wl.Steady
+				running++
+			} else {
+				transient++
+			}
+		}
+		head := fmt.Sprintf("### namespace %s\n\n%s, %s, %s with %s",
+			ns.Namespace,
+			plural(len(ns.Quotas), "ResourceQuota", "ResourceQuotas"),
+			plural(len(ns.LimitRanges), "LimitRange", "LimitRanges"),
+			plural(running, "workload", "workloads"),
+			plural(pods, "pod", "pods"))
+		if transient > 0 {
+			head += fmt.Sprintf(", %s", plural(transient, "Job, CronJob or hook", "Jobs, CronJobs or hooks"))
+		}
+		head += "."
+		switch len(ns.Findings) {
+		case 0:
+			head += " No problems found."
+		default:
+			head += " **" + plural(len(ns.Findings), "problem.", "problems.") + "**"
+		}
+		fmt.Fprintln(w, head)
+		switch opt.Used {
+		case "running":
+			fmt.Fprintln(w, "\nUsing status.used as the current usage, with the workloads already running (-used running).")
+		case "new":
+			fmt.Fprintln(w, "\nAdding the workloads to status.used (-used new).")
+		}
+		if len(ns.Findings) > 0 {
+			fmt.Fprintln(w, "\n#### Findings")
+			for _, f := range ns.Findings {
+				fmt.Fprintf(w, "\n- **%s** — %s (`%s:%d`)\n", f.Kind, f.Object, f.File, f.Line)
+				fmt.Fprintf(w, "  %s\n", f.Message)
+				for _, d := range f.Details {
+					fmt.Fprintf(w, "  - %s\n", d)
+				}
+			}
+		}
+		for _, qr := range ns.Quotas {
+			o := qr.Quota.Obj
+			fmt.Fprintf(w, "\n#### ResourceQuota %s (`%s:%d`)", o.Metadata.Name, o.File, o.Line)
+			if len(qr.Quota.exprs) > 0 {
+				var s []string
+				for _, e := range qr.Quota.exprs {
+					if e.ScopeName == "PriorityClass" {
+						s = append(s, fmt.Sprintf("PriorityClass %s %s", e.Operator, strings.Join(e.Values, ",")))
+					} else {
+						s = append(s, e.ScopeName)
+					}
+				}
+				fmt.Fprintf(w, ", scopes: %s", strings.Join(s, "; "))
+			}
+			fmt.Fprintln(w)
+			fmt.Fprintln(w)
+			writeMarkdownTable(w, quotaRows(qr))
+		}
+		notes := append([]string{}, ns.Notes...)
+		sort.Strings(notes)
+		if len(notes) > 0 {
+			fmt.Fprintln(w, "\n#### Notes")
+			for _, n := range notes {
+				fmt.Fprintf(w, "\n- NOTE %s\n", n)
+			}
+		}
+	}
+	for _, u := range res.Unchecked {
+		fmt.Fprintf(w, "\nNot checked: %s.\n", u)
+	}
+	if len(res.Ignored) > 0 {
+		var kinds []string
+		for k, n := range res.Ignored {
+			kinds = append(kinds, fmt.Sprintf("%s (%d)", k, n))
+		}
+		sort.Strings(kinds)
+		fmt.Fprintf(w, "\nNot counted: %s.\n", strings.Join(kinds, ", "))
+	}
+}
+
 func writeText(w io.Writer, res *Result, opt Options) {
 	for i, ns := range res.Namespaces {
 		if i > 0 {
@@ -177,25 +314,7 @@ func writeText(w io.Writer, res *Result, opt Options) {
 				fmt.Fprintf(w, ", scopes: %s", strings.Join(s, "; "))
 			}
 			fmt.Fprintln(w)
-			rows := [][]string{{"resource", "hard", "steady", "free"}}
-			if len(qr.Base) > 0 {
-				rows[0] = []string{"resource", "hard", "used before", "steady", "free"}
-			}
-			for _, k := range sortedKeys(qr.Quota.Hard) {
-				h := qr.Quota.Hard[k]
-				s := qr.Steady[k]
-				free := h.Sub(s)
-				fs := free.String()
-				if free.Sign() < 0 {
-					fs = "over by " + s.Sub(h).String()
-				}
-				row := []string{k, h.String(), s.String(), fs}
-				if len(qr.Base) > 0 {
-					row = []string{k, h.String(), qr.Base[k].String(), s.String(), fs}
-				}
-				rows = append(rows, row)
-			}
-			writeTable(w, rows)
+			writeTable(w, quotaRows(qr))
 		}
 		notes := append([]string{}, ns.Notes...)
 		sort.Strings(notes)
