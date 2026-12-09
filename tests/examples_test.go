@@ -13,6 +13,7 @@ type report struct {
 	Findings []struct {
 		Kind, Object, File string
 		Line               int
+		Message            string
 		Details            []string
 	}
 	Untrusted []string

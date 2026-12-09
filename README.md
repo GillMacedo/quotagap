@@ -165,7 +165,7 @@ A file cut off partway gives no result and exit 3, with or without `-fail`:
 
 ## Usage
 
-    quotagap [-n NAMESPACE] [-used new|running|ignore] [-nodes N] [-fail] [-json] FILE|DIR|- ...
+    quotagap [-n NAMESPACE] [-used new|running|ignore] [-nodes N] [-fail] [-json] [-markdown] FILE|DIR|- ...
 
 - Give the rendered manifests and the namespace's ResourceQuota and LimitRange objects as files, directories (every `.yaml`, `.yml` and `.json` below them) or `-` for standard input. `kind: List` output from `kubectl get -o yaml` works.
 - Objects without a namespace go to `-n`, or to the namespace of the ResourceQuota and LimitRange objects when they all share one, or to `default`.
@@ -173,6 +173,7 @@ A file cut off partway gives no result and exit 3, with or without `-fail`:
 - `-nodes N` says how many nodes DaemonSets run on. A DaemonSet in a namespace with a quota needs it.
 - `-fail` exits 1 when there are findings. NOTE lines never fail the run.
 - `-json` prints each namespace's quotas (hard, used before, steady), workloads (pods, surge, pod requests and limits after defaults, what LimitRanger filled in, why pods are refused, how many extra pods fit), the findings and the notes.
+- `-markdown` prints the same data as Markdown — the findings and the quota table — so a CI job can post it as a pull request comment.
 - Exit code 2 means bad usage. **Exit code 3 means the input can't be trusted**, with or without `-fail`: an empty, binary or cut-off file, text that isn't YAML or JSON (such as a helm or kubectl error), a document that isn't a Kubernetes object, an object without a name, a LimitRange item that sets nothing, the same object twice, an unreadable quantity, a workload without a pod template or containers, no ResourceQuota or LimitRange, no workloads in their namespace, a custom resource that creates pods, pod-level resources, or a quota scope it doesn't support. It prints why and no result.
 
 ## What it reports
