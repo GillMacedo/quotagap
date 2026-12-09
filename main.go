@@ -37,9 +37,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.IntVar(&opt.Nodes, "nodes", 0, "number of nodes DaemonSets run on")
 	failFlag := fs.Bool("fail", false, "exit 1 when there are findings")
 	jsonFlag := fs.Bool("json", false, "print JSON")
+	markdownFlag := fs.Bool("markdown", false, "print Markdown for a pull request comment")
 	showVersion := fs.Bool("version", false, "print the version")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: quotagap [-n NAMESPACE] [-used new|running|ignore] [-nodes N] [-fail] [-json] FILE|DIR|- ...")
+		fmt.Fprintln(stderr, "usage: quotagap [-n NAMESPACE] [-used new|running|ignore] [-nodes N] [-fail] [-json] [-markdown] FILE|DIR|- ...")
 		fmt.Fprintln(stderr, "\nGive the rendered manifests (helm template, kustomize build, kubectl get -o yaml) and the namespace's")
 		fmt.Fprintln(stderr, "ResourceQuota and LimitRange objects. Exit codes: 0 done, 1 findings with -fail, 2 usage, 3 input can't be trusted.")
 		fmt.Fprintln(stderr)
@@ -77,6 +78,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(res.Untrusted) > 0 {
 		if *jsonFlag {
 			writeJSON(stdout, jsonReport{Version: version, Untrusted: res.Untrusted})
+		} else if *markdownFlag {
+			fmt.Fprintln(stdout, "## quotagap")
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "quotagap: can't check this input. No result:")
+			fmt.Fprintln(stdout)
+			for _, u := range res.Untrusted {
+				fmt.Fprintf(stdout, "- %s\n", u)
+			}
 		} else {
 			fmt.Fprintf(stdout, "quotagap: can't check this input. No result:\n")
 			for _, u := range res.Untrusted {
@@ -99,6 +108,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *jsonFlag {
 		writeJSON(stdout, buildJSON(res))
+	} else if *markdownFlag {
+		writeMarkdown(stdout, res, opt)
 	} else {
 		writeText(stdout, res, opt)
 	}
