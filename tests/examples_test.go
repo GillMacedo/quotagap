@@ -174,3 +174,71 @@ func TestPolicyCutAfterLimitType(t *testing.T) {
 		}
 	}
 }
+
+// twoPolicyNamespaces writes two namespaces with their own ResourceQuota and a
+// workload each, so the default namespace comes from neither -n nor the policy.
+func twoPolicyNamespaces(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	for _, ns := range []string{"a", "b"} {
+		b.WriteString(`
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: q, namespace: ` + ns + `}
+spec: {hard: {pods: "10"}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: d, namespace: ` + ns + `}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: d}}
+  template:
+    metadata: {labels: {app: d}}
+    spec:
+      containers:
+        - name: c
+          image: example
+          resources: {requests: {cpu: 10m, memory: 10Mi}}
+`)
+	}
+	p := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The text output names where objects without a namespace were checked. JSON
+// must say the same, and where the namespace came from (#3).
+func TestJSONDefaultNamespaceSource(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     []string
+		wantNS   string
+		wantFrom string
+	}{
+		{"the -n flag", []string{"-n", "staging", "../examples/atlantis"}, "staging", "-n"},
+		{"the policy objects", []string{"../examples/shop"}, "shop", "the ResourceQuota and LimitRange objects in the input"},
+		{"the Kubernetes default", []string{twoPolicyNamespaces(t)}, "default", "the Kubernetes default"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, code := quotagap(t, append([]string{"-json"}, c.args...)...)
+			if code != 0 {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			var rep struct {
+				NS   string `json:"defaultNamespace"`
+				From string `json:"defaultNamespaceFrom"`
+			}
+			if err := json.Unmarshal([]byte(out), &rep); err != nil {
+				t.Fatal(err)
+			}
+			if rep.NS != c.wantNS || rep.From != c.wantFrom {
+				t.Errorf("got %q from %q, want %q from %q", rep.NS, rep.From, c.wantNS, c.wantFrom)
+			}
+		})
+	}
+}

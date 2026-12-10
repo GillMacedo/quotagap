@@ -43,13 +43,14 @@ type jsonNamespace struct {
 }
 
 type jsonReport struct {
-	Version          string          `json:"version"`
-	DefaultNamespace string          `json:"defaultNamespace,omitempty"`
-	Namespaces       []jsonNamespace `json:"namespaces,omitempty"`
-	Findings         []Finding       `json:"findings"`
-	Ignored          map[string]int  `json:"ignoredKinds,omitempty"`
-	Unchecked        []string        `json:"notChecked,omitempty"`
-	Untrusted        []string        `json:"untrusted,omitempty"`
+	Version              string          `json:"version"`
+	DefaultNamespace     string          `json:"defaultNamespace,omitempty"`
+	DefaultNamespaceFrom string          `json:"defaultNamespaceFrom,omitempty"`
+	Namespaces           []jsonNamespace `json:"namespaces,omitempty"`
+	Findings             []Finding       `json:"findings"`
+	Ignored              map[string]int  `json:"ignoredKinds,omitempty"`
+	Unchecked            []string        `json:"notChecked,omitempty"`
+	Untrusted            []string        `json:"untrusted,omitempty"`
 }
 
 func strMap(r ResourceList) map[string]string {
@@ -61,7 +62,7 @@ func strMap(r ResourceList) map[string]string {
 }
 
 func buildJSON(res *Result) jsonReport {
-	rep := jsonReport{Version: version, DefaultNamespace: res.DefaultNS, Findings: []Finding{}, Ignored: res.Ignored, Unchecked: res.Unchecked}
+	rep := jsonReport{Version: version, DefaultNamespace: res.DefaultNS, DefaultNamespaceFrom: res.DefaultNSFrom, Findings: []Finding{}, Ignored: res.Ignored, Unchecked: res.Unchecked}
 	for _, ns := range res.Namespaces {
 		jn := jsonNamespace{Namespace: ns.Namespace, Quotas: []jsonQuota{}, LimitRanges: []string{}, Workloads: []jsonWorkload{}, Notes: ns.Notes}
 		for _, qr := range ns.Quotas {
